@@ -22,6 +22,53 @@ struct MonitoredEvent: Identifiable, Hashable {
     let calendarName: String
     let calendarColor: NSColor
     let meetingURL: URL?
+
+    // eventIdentifier is shared by every occurrence of a recurring
+    // event, so per-occurrence state is keyed by id and start time.
+    var occurrenceKey: String {
+        "\(id)|\(start.timeIntervalSince1970)"
+    }
+}
+
+// MARK: - Alarm stages
+
+enum AlarmStage: Int {
+    case first = 1
+    case second = 2
+
+    static let last = AlarmStage.second
+}
+
+// MARK: - Acknowledged-alarm store
+
+final class AcknowledgedAlarmStore {
+    static let shared = AcknowledgedAlarmStore()
+
+    // Highest stage acknowledged so far, per event occurrence.
+    private var values: [String: AlarmStage] = [:]
+
+    func acknowledge(
+        _ occurrenceKey: String,
+        through stage: AlarmStage
+    ) {
+        if let current = values[occurrenceKey],
+           current.rawValue >= stage.rawValue {
+            return
+        }
+
+        values[occurrenceKey] = stage
+    }
+
+    func isAcknowledged(
+        _ occurrenceKey: String,
+        stage: AlarmStage
+    ) -> Bool {
+        guard let current = values[occurrenceKey] else {
+            return false
+        }
+
+        return current.rawValue >= stage.rawValue
+    }
 }
 
 // MARK: - Persistent ignored-event store
@@ -234,32 +281,49 @@ final class CalendarManager: ObservableObject {
             let secondsUntilStart =
                 event.start.timeIntervalSince(now)
 
+            let stage: AlarmStage
+            let reason: String
+
             // First alarm: approximately 10 minutes before.
             if secondsUntilStart <=
                 TimeInterval(Config.alarmLeadMinutes * 60),
                secondsUntilStart >
                 TimeInterval(Config.secondAlarmLeadMinutes * 60)
             {
-                AlarmController.shared.show(
-                    event: event,
-                    reason:
-                        "MEETING IN \(Config.alarmLeadMinutes) MINUTES"
-                )
+                stage = .first
+                reason =
+                    "MEETING IN \(Config.alarmLeadMinutes) MINUTES"
             }
-
             // Second alarm: 2 minutes before through start.
-            if secondsUntilStart <=
+            else if secondsUntilStart <=
                 TimeInterval(Config.secondAlarmLeadMinutes * 60),
                secondsUntilStart >= -30
             {
-                AlarmController.shared.show(
-                    event: event,
-                    reason:
-                        secondsUntilStart >= 0
-                        ? "MEETING STARTING NOW"
-                        : "MEETING STARTED"
-                )
+                stage = .second
+                reason =
+                    secondsUntilStart >= 0
+                    ? "MEETING STARTING NOW"
+                    : "MEETING STARTED"
+            } else {
+                continue
             }
+
+            // Dismiss, Stop Alarms and Join Meeting acknowledge an
+            // alarm; an acknowledged stage is not raised again.
+            guard
+                !AcknowledgedAlarmStore.shared.isAcknowledged(
+                    event.occurrenceKey,
+                    stage: stage
+                )
+            else {
+                continue
+            }
+
+            AlarmController.shared.show(
+                event: event,
+                reason: reason,
+                stage: stage
+            )
         }
     }
 
@@ -335,6 +399,7 @@ struct AlarmView: View {
     let reason: String
     let dismiss: () -> Void
     let snooze: () -> Void
+    let stopAlarms: () -> Void
     let openMeeting: () -> Void
 
     private static let timeFormatter: DateFormatter = {
@@ -375,6 +440,10 @@ struct AlarmView: View {
                     snooze()
                 }
 
+                Button("Stop Alarms") {
+                    stopAlarms()
+                }
+
                 if event.meetingURL != nil {
                     Button("Join Meeting") {
                         openMeeting()
@@ -402,12 +471,14 @@ final class AlarmController {
     private var soundTimer: Timer?
 
     private var currentEvent: MonitoredEvent?
+    private var currentStage: AlarmStage?
 
     private init() {}
 
     func show(
         event: MonitoredEvent,
-        reason: String
+        reason: String,
+        stage: AlarmStage
     ) {
         // Don't recreate the same alarm every 20 seconds.
         if currentEvent?.id == event.id,
@@ -416,6 +487,7 @@ final class AlarmController {
         }
 
         currentEvent = event
+        currentStage = stage
 
         dismissWindowOnly()
 
@@ -427,6 +499,9 @@ final class AlarmController {
             },
             snooze: { [weak self] in
                 self?.snooze()
+            },
+            stopAlarms: { [weak self] in
+                self?.stopAlarms()
             },
             openMeeting: { [weak self] in
                 self?.openMeeting()
@@ -518,11 +593,37 @@ final class AlarmController {
         sound = nil
     }
 
+    // Acknowledges the alarm on screen; a later stage still fires.
     func dismiss() {
+        if let event = currentEvent,
+           let stage = currentStage {
+            AcknowledgedAlarmStore.shared.acknowledge(
+                event.occurrenceKey,
+                through: stage
+            )
+        }
+
+        closeAlarm()
+    }
+
+    // Acknowledges every stage: no further alarm for this occurrence.
+    private func stopAlarms() {
+        if let event = currentEvent {
+            AcknowledgedAlarmStore.shared.acknowledge(
+                event.occurrenceKey,
+                through: .last
+            )
+        }
+
+        closeAlarm()
+    }
+
+    private func closeAlarm() {
         stopAlarmSound()
         dismissWindowOnly()
 
         currentEvent = nil
+        currentStage = nil
     }
 
     private func dismissWindowOnly() {
@@ -540,7 +641,7 @@ final class AlarmController {
             minutes: Config.snoozeMinutes
         )
 
-        dismiss()
+        closeAlarm()
     }
 
     private func openMeeting() {
@@ -550,7 +651,12 @@ final class AlarmController {
             return
         }
 
-        NSWorkspace.shared.open(url)
+        // Joining ends the alarms; a URL that fails to open does not.
+        guard NSWorkspace.shared.open(url) else {
+            return
+        }
+
+        stopAlarms()
     }
 }
 

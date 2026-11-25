@@ -64,7 +64,11 @@ Perfect for:
    - 🪟 A large pop-up window that stays on top of all other windows
    - ⏱️ Time remaining until the meeting starts
 
-6. **Respond** by clicking "Dismiss" or "Snooze 5 min" — whatever keeps you on track
+6. **Respond** with one of:
+   - **Dismiss** — closes the current alarm; the final alarm 2 minutes before the start still fires
+   - **Snooze 5 min** — raises the alarm again after 5 minutes
+   - **Stop Alarms** — no further alarms for this meeting
+   - **Join Meeting** — opens the meeting link and stops further alarms for this meeting
 
 ## 🔧 Technical Details
 
