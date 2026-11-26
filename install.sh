@@ -33,9 +33,7 @@ cat > "$PLIST" <<EOF
 
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/open</string>
-        <string>-a</string>
-        <string>$TARGET</string>
+        <string>$TARGET/Contents/MacOS/MeetingAlarm</string>
     </array>
 
     <key>RunAtLoad</key>
