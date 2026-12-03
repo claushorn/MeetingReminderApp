@@ -677,6 +677,12 @@ struct MonitorView: View {
         return f
     }()
 
+    private static let weekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE")
+        return f
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
 
@@ -801,7 +807,7 @@ struct MonitorView: View {
 
                         HStack(spacing: 8) {
                             Text(
-                                "\(Self.timeFormatter.string(from: event.start))–\(Self.timeFormatter.string(from: event.end))"
+                                "\(Self.weekdayFormatter.string(from: event.start)) \(Self.timeFormatter.string(from: event.start))–\(Self.timeFormatter.string(from: event.end))"
                             )
 
                             Text("•")
